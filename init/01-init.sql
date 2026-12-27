@@ -1,0 +1,80 @@
+CREATE TABLE Patient(
+   ID VARCHAR(50) ,
+   disability_adjusted_life_years DOUBLE PRECISION,
+   quality_adjusted_life_years DOUBLE PRECISION,
+   nativelanguage VARCHAR(50) ,
+   maritalStatus VARCHAR(50) ,
+   FirstName VARCHAR(50) ,
+   LastName VARCHAR(50) ,
+   Driver_s_License VARCHAR(50) ,
+   mothersMaidenName VARCHAR(50) ,
+   birthsex VARCHAR(50) ,
+   Medical_Record_Number VARCHAR(50)  NOT NULL,
+   Social_Security_Number VARCHAR(50) ,
+   PRIMARY KEY(ID)
+);
+
+CREATE TABLE Encounters(
+   ID VARCHAR(50) ,
+   display VARCHAR(50) ,
+   status VARCHAR(50) ,
+   participant VARCHAR(50) ,
+   startdate TIMESTAMP,
+   enddate TIMESTAMP,
+   serviceProvider VARCHAR(50) ,
+   ID_1 VARCHAR(50)  NOT NULL,
+   PRIMARY KEY(ID),
+   FOREIGN KEY(ID_1) REFERENCES Patient(ID)
+);
+
+CREATE TABLE conditions(
+   id VARCHAR(50) ,
+   title VARCHAR(50) ,
+   code VARCHAR(50) ,
+   onsetDateTime TIMESTAMP,
+   abatementDateTime TIMESTAMP,
+   recordedDate TIMESTAMP,
+   PRIMARY KEY(id)
+);
+
+CREATE TABLE comments(
+   id VARCHAR(50) ,
+   author VARCHAR(50) ,
+   role VARCHAR(50) ,
+   comment_creation TIMESTAMP,
+   comment TEXT,
+   ID_1 VARCHAR(50)  NOT NULL,
+   PRIMARY KEY(id),
+   FOREIGN KEY(ID_1) REFERENCES Patient(ID)
+);
+
+CREATE TABLE Observation(
+   ID VARCHAR(50) ,
+   status VARCHAR(50) ,
+   display VARCHAR(50) ,
+   number DOUBLE PRECISION,
+   unit VARCHAR(50) ,
+   effectiveDateTime TIMESTAMP,
+   ID_1 VARCHAR(50)  NOT NULL,
+   ID_2 VARCHAR(50)  NOT NULL,
+   PRIMARY KEY(ID),
+   FOREIGN KEY(ID_1) REFERENCES Encounters(ID),
+   FOREIGN KEY(ID_2) REFERENCES Patient(ID)
+);
+
+CREATE TABLE Procedures(
+   ID VARCHAR(50) ,
+   status VARCHAR(50) ,
+   period_start TIMESTAMP,
+   pediod_end TIMESTAMP,
+   text VARCHAR(50) ,
+   id_1 VARCHAR(50) ,
+   ID_2 VARCHAR(50)  NOT NULL,
+   ID_3 VARCHAR(50)  NOT NULL,
+   PRIMARY KEY(ID),
+   UNIQUE(ID_2),
+   UNIQUE(ID_3),
+   FOREIGN KEY(id_1) REFERENCES conditions(id),
+   FOREIGN KEY(ID_2) REFERENCES Patient(ID),
+   FOREIGN KEY(ID_3) REFERENCES Encounters(ID)
+);
