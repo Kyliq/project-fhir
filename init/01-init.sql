@@ -1,3 +1,5 @@
+CREATE EXTENSION pgcrypto;
+
 CREATE TABLE Patient(
    ID VARCHAR(50) ,
    disability_adjusted_life_years DOUBLE PRECISION,
@@ -15,7 +17,7 @@ CREATE TABLE Patient(
 );
 
 CREATE TABLE Encounters(
-   ID VARCHAR(50) ,
+   encounter_id VARCHAR(50) ,
    display VARCHAR(50) ,
    status VARCHAR(50) ,
    participant VARCHAR(50) ,
@@ -78,3 +80,32 @@ CREATE TABLE Procedures(
    FOREIGN KEY(ID_2) REFERENCES Patient(ID),
    FOREIGN KEY(ID_3) REFERENCES Encounters(ID)
 );
+
+CREATE TABLE users (
+    id            INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('clinician', 'patient', 'data_manager')),
+    patient_id    INT UNIQUE REFERENCES patients(id),
+    CHECK ((role = 'patient') = (patient_id IS NOT NULL))
+);
+
+CREATE INDEX ON encounters (patient_id);
+CREATE INDEX ON observations (patient_id, code);
+CREATE INDEX ON comments (patient_id);
+
+-- Make comments append-only in the database too
+CREATE FUNCTION reject_comment_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'comments are append-only';
+END;
+$$;
+
+CREATE TRIGGER comments_append_only
+BEFORE UPDATE OR DELETE OR TRUNCATE ON comments
+FOR EACH STATEMENT EXECUTE FUNCTION reject_comment_change();
+
+INSERT INTO users (username, password_hash, role, patient_id) VALUES
+    ('clinician', crypt('demo123', gen_salt('bf', 12)), 'clinician', NULL),
+    ('manager',   crypt('demo123', gen_salt('bf', 12)), 'data_manager', NULL),
+    ('alice',     crypt('demo123', gen_salt('bf', 12)), 'patient', 1);
