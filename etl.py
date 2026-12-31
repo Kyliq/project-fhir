@@ -21,6 +21,36 @@ def _ref_id(reference):
         return None
     return reference.split("/")[-1].split(":")[-1]
 
+def save_sql(df, con, table, key):
+    """Upsert the encounters DataFrame into Postgres."""
+    if df.empty:
+        return 0
+
+    cols = list(df.columns)
+
+    query = sql.SQL(
+        "INSERT INTO {table} ({cols}) VALUES ({vals}) "
+        "ON CONFLICT ({key}) DO UPDATE SET {updates}"
+    ).format(
+        table=sql.Identifier(table),
+        cols=sql.SQL(", ").join(map(sql.Identifier, cols)),
+        vals=sql.SQL(", ").join(sql.Placeholder() * len(cols)),
+        key=sql.Identifier(key),
+        updates=sql.SQL(", ").join(
+            sql.SQL("{c} = EXCLUDED.{c}").format(c=sql.Identifier(c))
+            for c in cols if c != key
+        ),
+    )
+
+    # Convert NaN/NaT to None so they are stored as NULL
+    clean = df.astype(object).where(df.notna(), None)
+    rows = list(clean.itertuples(index=False, name=None))
+
+    with con.cursor() as cur:
+        cur.executemany(query, rows)
+
+    return len(rows)
+
 def encounters_to_df(resources):
     """
     Convert a list of FHIR Encounter resources into a DataFrame,
@@ -74,36 +104,6 @@ def encounters_to_df(resources):
         #df["duration_min"] = (df["enddate"] - df["startdate"]).dt.total_seconds() / 60
 
     return df
-
-def save_sql(df, con, table, key):
-    """Upsert the encounters DataFrame into Postgres."""
-    if df.empty:
-        return 0
-
-    cols = list(df.columns)
-
-    query = sql.SQL(
-        "INSERT INTO {table} ({cols}) VALUES ({vals}) "
-        "ON CONFLICT ({key}) DO UPDATE SET {updates}"
-    ).format(
-        table=sql.Identifier(table),
-        cols=sql.SQL(", ").join(map(sql.Identifier, cols)),
-        vals=sql.SQL(", ").join(sql.Placeholder() * len(cols)),
-        key=sql.Identifier(key),
-        updates=sql.SQL(", ").join(
-            sql.SQL("{c} = EXCLUDED.{c}").format(c=sql.Identifier(c))
-            for c in cols if c != key
-        ),
-    )
-
-    # Convert NaN/NaT to None so they are stored as NULL
-    clean = df.astype(object).where(df.notna(), None)
-    rows = list(clean.itertuples(index=False, name=None))
-
-    with con.cursor() as cur:
-        cur.executemany(query, rows)
-
-    return len(rows)
 
 def patients_to_df(resources):
     """Convert FHIR Patient resources into a DataFrame, one row per patient."""
@@ -185,18 +185,149 @@ def patients_to_df(resources):
 
     return df
 
+def conditions_to_df(resources):
+    """Convert FHIR Condition resources into a DataFrame, one row per condition."""
+    if isinstance(resources, dict):
+        if resources.get("resourceType") == "Bundle":
+            resources = [e.get("resource", {}) for e in resources.get("entry", [])]
+        else:
+            resources = [resources]
+
+    def coding(concept):
+        return ((concept or {}).get("coding") or [{}])[0]
+
+    def ref_id(ref):
+        value = (ref or {}).get("reference")
+        return value.split(":")[-1].split("/")[-1] if value else None
+
+    rows = []
+    for r in resources:
+        if r.get("resourceType") != "Condition":
+            continue
+
+        code = r.get("code") or {}
+        rows.append({
+            "id": r.get("id"),
+            "clinical_condition": code.get("text") or coding(code).get("display"),
+            "clinical_status": coding(r.get("clinicalStatus")).get("code"),
+            "code": coding(code).get("code"),
+            "onsetdatetime": r.get("onsetDateTime"),
+            "abatementdatetime": r.get("abatementDateTime"),
+            "recordeddate": r.get("recordedDate"),
+            "patient_id": ref_id(r.get("subject")),
+            "encounter_id": ref_id(r.get("encounter")),
+        })
+
+    df = pd.DataFrame(rows)
+
+    # TIMESTAMP has no timezone, so store everything as UTC
+    for col in ["onsetdatetime", "abatementdatetime", "recordeddate"]:
+        df[col] = pd.to_datetime(df[col], utc=True, format="ISO8601").dt.tz_localize(None)
+
+    return df
+
+def observations_to_df(resources):
+    """Convert FHIR Observation resources into a DataFrame, one row per measured value."""
+    if isinstance(resources, dict):
+        if resources.get("resourceType") == "Bundle":
+            resources = [e.get("resource", {}) for e in resources.get("entry", [])]
+        else:
+            resources = [resources]
+
+    def coding(concept):
+        return ((concept or {}).get("coding") or [{}])[0]
+
+    def label(concept):
+        return (concept or {}).get("text") or coding(concept).get("display")
+
+    def ref_id(ref):
+        value = (ref or {}).get("reference")
+        return value.split(":")[-1].split("/")[-1] if value else None
+
+    rows = []
+    for r in resources:
+        if r.get("resourceType") != "Observation":
+            continue
+
+        base = {
+            "id": r.get("id"),
+            "status": r.get("status"),
+            "measure_type": coding((r.get("category") or [{}])[0]).get("code"),
+            "measure": label(r.get("code")),
+            "effectivedatetime": r.get("effectiveDateTime"),
+            "encounter_id": ref_id(r.get("encounter")),
+            "patient_id": ref_id(r.get("subject")),
+        }
+
+        components = r.get("component") or []
+        if "valueQuantity" in r or not components:
+            q = r.get("valueQuantity") or {}
+            rows.append({**base, "value_": q.get("value"), "unit": q.get("unit")})
+
+        # Blood pressure etc.: one row per component, with a unique id
+        for n, c in enumerate(components, start=1):
+            q = c.get("valueQuantity") or {}
+            rows.append({
+                **base,
+                "id": f"{r.get('id')}-{n}",
+                "measure": label(c.get("code")),
+                "value_": q.get("value"),
+                "unit": q.get("unit"),
+            })
+
+    df = pd.DataFrame(rows)
+    df["value_"] = pd.to_numeric(df["value_"])
+
+    df["effectivedatetime"] = pd.to_datetime(
+        df["effectivedatetime"], utc=True, format="ISO8601"
+    ).dt.tz_localize(None)
+
+    return df
+
+def procedures_to_df(resources):
+    if isinstance(resources, dict):
+        if resources.get("resourceType") == "Bundle":
+            resources = [e.get("resource", {}) for e in resources.get("entry", [])]
+        else:
+            resources = [resources]
+
+
+    def coding(concept):
+        return ((concept or {}).get("coding") or [{}])[0]
+
+    def ref_id(ref):
+        value = (ref or {}).get("reference")
+        return value.split(":")[-1].split("/")[-1] if value else None
+
+    rows = []
+    for r in resources:
+        if r.get("resourceType") != "Procedure":
+            continue
+
+        code = r.get("code") or {}
+        period = r.get("performedPeriod") or {}
+        rows.append({
+            "id": r.get("id"),
+            "status": r.get("status"),
+            # Some procedures have a single date instead of a period
+            "period_start": period.get("start") or r.get("performedDateTime"),
+            "period_end": period.get("end"),
+            "procedure_name": code.get("text") or coding(code).get("display"),
+            "condition_id": ref_id((r.get("reasonReference") or [{}])[0]),
+            "patient_id": ref_id(r.get("subject")),
+            "encounter_id": ref_id(r.get("encounter")),
+        })
+    df = pd.DataFrame(rows)
+    # TIMESTAMP has no timezone, so store as UTC
+    for col in ["period_start", "period_end"]:
+        df[col] = pd.to_datetime(df[col], utc=True, format="ISO8601").dt.tz_localize(None)
+
+    return df
+
 load_dotenv(Path(__file__).with_name(".env"))
 
 with open("fhir/Adolph80_Williamson769_2de9315e-3784-4802-944a-926bcd8febd4.json", "r", encoding="utf-8") as f:
     data = json.load(f)
-
-counts = Counter(
-    entry["resource"]["resourceType"]
-    for entry in data.get("entry", [])
-    if "resource" in entry and "resourceType" in entry["resource"]
-)
-condition=[entry["resource"]for entry in data.get("entry", [])if "resource" in entry and entry["resource"].get("resourceType") == "Condition"]
-print(condition)
 
 with psycopg.connect(
     host="localhost",
@@ -208,4 +339,9 @@ with psycopg.connect(
     save_sql(patients_to_df(data), con, "patient", "id")
     n = save_sql(encounters_to_df(data), con,"encounters", "encounter_id")
     print(f"Saved {n} encounters")
-
+    n=save_sql(conditions_to_df(data), con, "conditions", "id")
+    print(f"Saved {n} conditions")
+    n=save_sql(observations_to_df(data), con, "observation", "id")
+    print(f"Saved {n} observations")
+    n=save_sql(procedures_to_df(data), con, "procedures", "id")
+    print(f"Saved {n} procedures")

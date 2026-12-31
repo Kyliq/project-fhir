@@ -45,7 +45,6 @@ CREATE TABLE conditions(
    patient_id VARCHAR(50)  NOT NULL,
    encounter_id VARCHAR(50)  NOT NULL,
    PRIMARY KEY(id),
-   UNIQUE(patient_id),
    FOREIGN KEY(patient_id) REFERENCES Patient(id),
    FOREIGN KEY(encounter_id) REFERENCES Encounters(encounter_id)
 );
@@ -63,34 +62,33 @@ CREATE TABLE comments(
 );
 
 CREATE TABLE Observation(
-   ID VARCHAR(50) ,
-   status VARCHAR(50) ,
-   display VARCHAR(50) ,
-   number DOUBLE PRECISION,
-   unit VARCHAR(50) ,
+   ID VARCHAR(50),
+   status VARCHAR(50),
+   measure_type VARCHAR(50),
+   measure VARCHAR(100),
    effectiveDateTime TIMESTAMP,
-   ID_1 VARCHAR(50)  NOT NULL,
-   ID_2 VARCHAR(50)  NOT NULL,
+   value_ DOUBLE PRECISION,
+   unit VARCHAR(50),
+   encounter_id VARCHAR(50)  NOT NULL,
+   patient_id VARCHAR(50)  NOT NULL,
    PRIMARY KEY(ID),
-   FOREIGN KEY(ID_1) REFERENCES Encounters(encounter_id),
-   FOREIGN KEY(ID_2) REFERENCES Patient(ID)
+   FOREIGN KEY(encounter_id) REFERENCES Encounters(encounter_id),
+   FOREIGN KEY(patient_id) REFERENCES Patient(id)
 );
 
 CREATE TABLE Procedures(
    ID VARCHAR(50) ,
    status VARCHAR(50) ,
    period_start TIMESTAMP,
-   pediod_end TIMESTAMP,
-   text VARCHAR(50) ,
-   id_1 VARCHAR(50) ,
-   ID_2 VARCHAR(50)  NOT NULL,
-   ID_3 VARCHAR(50)  NOT NULL,
+   period_end TIMESTAMP,
+   procedure_name VARCHAR(50) ,
+   condition_id VARCHAR(50) ,
+   patient_id VARCHAR(50)  NOT NULL,
+   encounter_id VARCHAR(50)  NOT NULL,
    PRIMARY KEY(ID),
-   UNIQUE(ID_2),
-   UNIQUE(ID_3),
-   FOREIGN KEY(id_1) REFERENCES conditions(id),
-   FOREIGN KEY(ID_2) REFERENCES Patient(ID),
-   FOREIGN KEY(ID_3) REFERENCES Encounters(encounter_id)
+   FOREIGN KEY(condition_id) REFERENCES conditions(id),
+   FOREIGN KEY(patient_id) REFERENCES Patient(id),
+   FOREIGN KEY(encounter_id) REFERENCES Encounters(encounter_id)
 );
 
 CREATE TABLE users (
