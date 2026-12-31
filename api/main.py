@@ -91,7 +91,7 @@ def allow(*roles):
     return check
 
 
-def readable_patient(patient_id: int, user: User, db: DB):
+def readable_patient(patient_id: str, user: User, db: DB):
     """Staff can read any patient; patients can read only themselves."""
     if user["role"] == "patient":
         if user["patient_id"] != patient_id:
@@ -203,7 +203,7 @@ def list_comments(patient: Patient, db: DB):
 
 @app.post("/patients/{patient_id}/comments", status_code=201)
 def add_comment(
-    patient_id: int,
+    patient_id: str,
     data: CommentIn,
     user: Annotated[dict, Depends(allow("clinician"))],
     db: DB,

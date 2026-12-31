@@ -334,7 +334,7 @@ with psycopg.connect(
     password=os.environ["POSTGRES_PASSWORD"],
     dbname=os.environ["POSTGRES_DB"],
 ) as con:
-    for data in datasets:
+    for data in datasets[:100]:  # Process only the first 10 datasets
         save_sql(patients_to_df(data), con, "patient", "id")
         save_sql(encounters_to_df(data), con,"encounters", "encounter_id")
         save_sql(conditions_to_df(data), con, "conditions", "id")
