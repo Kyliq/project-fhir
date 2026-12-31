@@ -52,39 +52,30 @@ def encounters_to_df(resources):
             "status": r.get("status"),
             #"class_code": r.get("class", {}).get("code"),
             #"type_code": coding.get("code"),
-            "type_display": coding.get("display") or enc_type.get("text"),
+            "display": coding.get("display") or enc_type.get("text"),
             #"reason_code": reason.get("code"),
             #"reason_display": reason.get("display"),
             "patient_id": _ref_id(subject.get("reference")),
             #"patient_name": subject.get("display"),
             #"practitioner_id": _ref_id(practitioner.get("reference")),
-            "practitioner_name": practitioner.get("display"),
+            "participant": practitioner.get("display"),
             #"provider_id": _ref_id(provider.get("reference")),
-            "provider_name": provider.get("display"),
-            "start": period.get("start"),
-            "end": period.get("end"),
+            "serviceprovider": provider.get("display"),
+            "startdate": period.get("start"),
+            "enddate": period.get("end"),
         })
 
     df = pd.DataFrame(rows)
 
     if not df.empty:
         # utc=True handles mixed offsets (e.g. -04:00 and -05:00 from DST)
-        df["start"] = pd.to_datetime(df["start"], utc=True, errors="coerce")
-        df["end"] = pd.to_datetime(df["end"], utc=True, errors="coerce")
-        #df["duration_min"] = (df["end"] - df["start"]).dt.total_seconds() / 60
-
-    with psycopg.connect(
-    host="localhost",
-    port=5432,
-    user=os.environ["POSTGRES_USER"],
-    password=os.environ["POSTGRES_PASSWORD"],
-    dbname=os.environ["POSTGRES_DB"],) as con:
-    # Read rows
-        rows = con.execute("SELECT * from patient;",).fetchall()
+        df["startdate"] = pd.to_datetime(df["startdate"], utc=True, errors="coerce")
+        df["enddate"] = pd.to_datetime(df["enddate"], utc=True, errors="coerce")
+        #df["duration_min"] = (df["enddate"] - df["startdate"]).dt.total_seconds() / 60
 
     return df
 
-def save_encounters(df, con, table="Encounters", key="encounter_id"):
+def save_sql(df, con, table, key):
     """Upsert the encounters DataFrame into Postgres."""
     if df.empty:
         return 0
@@ -114,12 +105,98 @@ def save_encounters(df, con, table="Encounters", key="encounter_id"):
 
     return len(rows)
 
+def patients_to_df(resources):
+    """Convert FHIR Patient resources into a DataFrame, one row per patient."""
+    if isinstance(resources, dict):
+        if resources.get("resourceType") == "Bundle":
+            resources = [e.get("resource", {}) for e in resources.get("entry", [])]
+        else:
+            resources = [resources]
+
+    rows = []
+    for r in resources:
+        if r.get("resourceType") != "Patient":
+            continue
+
+        # Index extensions by the last part of their URL
+        ext = {e["url"].split("/")[-1]: e for e in r.get("extension", [])}
+
+        # Index identifiers by type code (MR, SS, DL, PPN)
+        ids = {}
+        for i in r.get("identifier", []):
+            code = _first(i.get("type", {}).get("coding")).get("code")
+            if code:
+                ids[code] = i.get("value")
+
+        names = r.get("name", [])
+        name = next((n for n in names if n.get("use") == "official"), _first(names))
+        phone = next(
+            (t.get("value") for t in r.get("telecom", []) if t.get("system") == "phone"),
+            None,
+        )
+
+        birthplace = ext.get("patient-birthPlace", {}).get("valueAddress", {})
+        address = _first(r.get("address"))
+        marital = r.get("maritalStatus", {})
+        language = _first(r.get("communication")).get("language", {})
+
+        birthplace_parts = [birthplace.get(k) for k in ("city", "state", "country")]
+        address_parts = address.get("line", []) + [
+            address.get(k) for k in ("city", "state", "postalCode", "country")
+        ]
+
+        rows.append({
+            "id": r.get("id"),
+            "mothersmaidenname": ext.get("patient-mothersMaidenName", {}).get("valueString"),
+            "birthsex": ext.get("us-core-birthsex", {}).get("valueCode"),
+            "birthplace": ", ".join(p for p in birthplace_parts if p) or None,
+            "disability_adjusted_life_years": ext.get("disability-adjusted-life-years", {}).get("valueDecimal"),
+            "quality_adjusted_life_years": ext.get("quality-adjusted-life-years", {}).get("valueDecimal"),
+            "medical_record_number": ids.get("MR"),
+            "social_security_number": ids.get("SS"),
+            "driver_s_license": ids.get("DL"),
+            "passeport_number": ids.get("PPN"),
+            "firstname": " ".join(name.get("given", [])) or None,
+            "lastname": name.get("family"),
+            "phone": phone,
+            "birthdate": r.get("birthDate"),
+            "adress": ", ".join(p for p in address_parts if p) or None,
+            "maritalstatus": marital.get("text") or _first(marital.get("coding")).get("display"),
+            "language_": language.get("text") or _first(language.get("coding")).get("display"),
+        })
+
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["birthdate"] = pd.to_datetime(df["birthdate"], errors="coerce").dt.date
+
+    HASH_COLS = [
+        "passeport_number",
+        "medical_record_number",
+        "social_security_number",
+        "driver_s_license",
+    ]
+    def hash_value(s):
+        if pd.isna(s):
+            return None
+        return hashlib.sha256(str(s).encode()).hexdigest()[:12]
+
+    for col in HASH_COLS:
+        df[col] = df[col].apply(hash_value)
+
+    return df
+
 load_dotenv(Path(__file__).with_name(".env"))
 
 with open("fhir/Adolph80_Williamson769_2de9315e-3784-4802-944a-926bcd8febd4.json", "r", encoding="utf-8") as f:
     data = json.load(f)
 
-df = encounters_to_df(data)
+counts = Counter(
+    entry["resource"]["resourceType"]
+    for entry in data.get("entry", [])
+    if "resource" in entry and "resourceType" in entry["resource"]
+)
+condition=[entry["resource"]for entry in data.get("entry", [])if "resource" in entry and entry["resource"].get("resourceType") == "Condition"]
+print(condition)
 
 with psycopg.connect(
     host="localhost",
@@ -128,17 +205,7 @@ with psycopg.connect(
     password=os.environ["POSTGRES_PASSWORD"],
     dbname=os.environ["POSTGRES_DB"],
 ) as con:
-    n = save_encounters(df, con)
+    save_sql(patients_to_df(data), con, "patient", "id")
+    n = save_sql(encounters_to_df(data), con,"encounters", "encounter_id")
     print(f"Saved {n} encounters")
-
-counts = Counter(
-    entry["resource"]["resourceType"]
-    for entry in data.get("entry", [])
-    if "resource" in entry and "resourceType" in entry["resource"]
-)
-
-encounter=[entry["resource"]for entry in data.get("entry", [])if "resource" in entry and entry["resource"].get("resourceType") == "Encounter"]
-
-ecs=encounters_to_df(data)
-print(ecs)
 

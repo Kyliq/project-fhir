@@ -1,19 +1,24 @@
 CREATE EXTENSION pgcrypto;
 
 CREATE TABLE Patient(
-   ID VARCHAR(50) ,
-   disability_adjusted_life_years DOUBLE PRECISION,
-   quality_adjusted_life_years DOUBLE PRECISION,
-   nativelanguage VARCHAR(50) ,
-   maritalStatus VARCHAR(50) ,
-   FirstName VARCHAR(50) ,
-   LastName VARCHAR(50) ,
-   Driver_s_License VARCHAR(50) ,
+   id VARCHAR(50) ,
    mothersMaidenName VARCHAR(50) ,
    birthsex VARCHAR(50) ,
+   birthplace VARCHAR(50) ,
+   disability_adjusted_life_years DOUBLE PRECISION,
+   quality_adjusted_life_years DOUBLE PRECISION,
    Medical_Record_Number VARCHAR(50)  NOT NULL,
    Social_Security_Number VARCHAR(50) ,
-   PRIMARY KEY(ID)
+   Driver_s_License VARCHAR(50) ,
+   passeport_number VARCHAR(50) ,
+   FirstName VARCHAR(50) ,
+   LastName VARCHAR(50) ,
+   phone VARCHAR(50) ,
+   birthdate DATE,
+   adress VARCHAR(100) ,
+   maritalStatus VARCHAR(50) ,
+   language_ VARCHAR(50) ,
+   PRIMARY KEY(id)
 );
 
 CREATE TABLE Encounters(
@@ -24,20 +29,27 @@ CREATE TABLE Encounters(
    startdate TIMESTAMP,
    enddate TIMESTAMP,
    serviceProvider VARCHAR(50) ,
-   ID_1 VARCHAR(50)  NOT NULL,
-   PRIMARY KEY(ID),
-   FOREIGN KEY(ID_1) REFERENCES Patient(ID)
+   patient_id VARCHAR(50)  NOT NULL,
+   PRIMARY KEY(encounter_id),
+   FOREIGN KEY(patient_id) REFERENCES Patient(id)
 );
 
 CREATE TABLE conditions(
    id VARCHAR(50) ,
-   title VARCHAR(50) ,
+   clinical_condition VARCHAR(50) ,
+   clinical_status VARCHAR(50) ,
    code VARCHAR(50) ,
    onsetDateTime TIMESTAMP,
    abatementDateTime TIMESTAMP,
    recordedDate TIMESTAMP,
-   PRIMARY KEY(id)
+   patient_id VARCHAR(50)  NOT NULL,
+   encounter_id VARCHAR(50)  NOT NULL,
+   PRIMARY KEY(id),
+   UNIQUE(patient_id),
+   FOREIGN KEY(patient_id) REFERENCES Patient(id),
+   FOREIGN KEY(encounter_id) REFERENCES Encounters(encounter_id)
 );
+
 
 CREATE TABLE comments(
    id VARCHAR(50) ,
@@ -60,7 +72,7 @@ CREATE TABLE Observation(
    ID_1 VARCHAR(50)  NOT NULL,
    ID_2 VARCHAR(50)  NOT NULL,
    PRIMARY KEY(ID),
-   FOREIGN KEY(ID_1) REFERENCES Encounters(ID),
+   FOREIGN KEY(ID_1) REFERENCES Encounters(encounter_id),
    FOREIGN KEY(ID_2) REFERENCES Patient(ID)
 );
 
@@ -78,7 +90,7 @@ CREATE TABLE Procedures(
    UNIQUE(ID_3),
    FOREIGN KEY(id_1) REFERENCES conditions(id),
    FOREIGN KEY(ID_2) REFERENCES Patient(ID),
-   FOREIGN KEY(ID_3) REFERENCES Encounters(ID)
+   FOREIGN KEY(ID_3) REFERENCES Encounters(encounter_id)
 );
 
 CREATE TABLE users (
@@ -86,7 +98,7 @@ CREATE TABLE users (
     username      TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     role          TEXT NOT NULL CHECK (role IN ('clinician', 'patient', 'data_manager')),
-    patient_id    INT UNIQUE REFERENCES patients(id),
+    patient_id    INT UNIQUE REFERENCES patient(id),
     CHECK ((role = 'patient') = (patient_id IS NOT NULL))
 );
 
