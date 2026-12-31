@@ -103,7 +103,7 @@ def readable_patient(patient_id: str, user: User, db: DB):
 
 def find_patient(db, patient_id):
     patient = fetch_one(
-        db, "SELECT * FROM patients WHERE id = :id", id=patient_id
+        db, "SELECT * FROM patient WHERE id = :id", id=patient_id
     )
     if patient is None:
         raise HTTPException(404, "Patient not found")
@@ -128,25 +128,25 @@ class CommentIn(BaseModel):
 
 
 # ---------- Endpoints ----------
-@app.get("/patients", dependencies=[Depends(allow("clinician", "data_manager"))])
+@app.get("/patient", dependencies=[Depends(allow("clinician", "data_manager"))])
 def list_patients(
     db: DB,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     return fetch_all(
-        db, "SELECT * FROM patients ORDER BY id LIMIT :limit OFFSET :offset",
+        db, "SELECT * FROM patient ORDER BY id LIMIT :limit OFFSET :offset",
         limit=limit, offset=offset,
     )
 
 
-@app.post("/patients", status_code=201,
+@app.post("/patient", status_code=201,
           dependencies=[Depends(allow("data_manager"))])
 def register_patient(data: PatientIn, db: DB):
     try:
         patient = fetch_one(
             db,
-            """INSERT INTO patients (mrn, full_name, date_of_birth, sex)
+            """INSERT INTO patient (mrn, full_name, date_of_birth, sex)
                VALUES (:mrn, :full_name, :date_of_birth, :sex) RETURNING *""",
             **data.model_dump(),
         )
@@ -156,20 +156,20 @@ def register_patient(data: PatientIn, db: DB):
     return patient
 
 
-@app.get("/patients/{patient_id}")
+@app.get("/patient/{patient_id}")
 def patient_summary(patient: Patient, db: DB):
     counts = fetch_one(
         db,
         """SELECT
              (SELECT count(*) FROM encounters WHERE patient_id = :id) AS encounter_count,
-             (SELECT count(*) FROM observations WHERE patient_id = :id) AS observation_count,
+             (SELECT count(*) FROM observation WHERE patient_id = :id) AS observation_count,
              (SELECT max(started_at) FROM encounters WHERE patient_id = :id) AS last_encounter_at""",
         id=patient["id"],
     )
     return patient | counts
 
 
-@app.get("/patients/{patient_id}/encounters")
+@app.get("/patient/{patient_id}/encounters")
 def list_encounters(patient: Patient, db: DB):
     return fetch_all(
         db,
@@ -178,11 +178,11 @@ def list_encounters(patient: Patient, db: DB):
     )
 
 
-@app.get("/patients/{patient_id}/observations")
+@app.get("/patient/{patient_id}/observation")
 def list_observations(patient: Patient, db: DB, code: str | None = None):
     return fetch_all(
         db,
-        """SELECT * FROM observations
+        """SELECT * FROM observation
            WHERE patient_id = :id
              AND (CAST(:code AS text) IS NULL OR code = :code)
            ORDER BY observed_at DESC""",
@@ -190,18 +190,18 @@ def list_observations(patient: Patient, db: DB, code: str | None = None):
     )
 
 
-@app.get("/patients/{patient_id}/comments")
+@app.get("/patient/{patient_id}/comments")
 def list_comments(patient: Patient, db: DB):
     return fetch_all(
         db,
-        """SELECT c.id, c.body, c.created_at, u.username AS author
+        """SELECT c.id, c.body, c.comment_creation, u.username AS author
            FROM comments c JOIN users u ON u.id = c.author_id
            WHERE c.patient_id = :id ORDER BY c.created_at, c.id""",
         id=patient["id"],
     )
 
 
-@app.post("/patients/{patient_id}/comments", status_code=201)
+@app.post("/patient/{patient_id}/comments", status_code=201)
 def add_comment(
     patient_id: str,
     data: CommentIn,
