@@ -4,12 +4,8 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 from dotenv import load_dotenv
-import re
 import hashlib
-import numpy as np
 import pandas as pd
-from sklearn.datasets import fetch_openml
-from collections import Counter
 
 def _first(items):
     """Return the first item of a list, or {} if it's missing/empty."""
@@ -220,10 +216,6 @@ def conditions_to_df(resources):
 
     df = pd.DataFrame(rows)
 
-    # TIMESTAMP has no timezone, so store everything as UTC
-    for col in ["onsetdatetime", "abatementdatetime", "recordeddate"]:
-        df[col] = pd.to_datetime(df[col], utc=True, format="ISO8601").dt.tz_localize(None)
-
     return df
 
 def observations_to_df(resources):
@@ -318,16 +310,22 @@ def procedures_to_df(resources):
             "encounter_id": ref_id(r.get("encounter")),
         })
     df = pd.DataFrame(rows)
-    # TIMESTAMP has no timezone, so store as UTC
-    for col in ["period_start", "period_end"]:
-        df[col] = pd.to_datetime(df[col], utc=True, format="ISO8601").dt.tz_localize(None)
 
     return df
 
 load_dotenv(Path(__file__).with_name(".env"))
+import json
+from pathlib import Path
 
-with open("fhir/Adolph80_Williamson769_2de9315e-3784-4802-944a-926bcd8febd4.json", "r", encoding="utf-8") as f:
-    data = json.load(f)
+datasets = []
+
+for path in sorted(Path("fhir").glob("*.json")):
+    with path.open("r", encoding="utf-8") as f:
+        datasets.append(json.load(f))
+
+print(f"Loaded {len(datasets)} files")
+
+i=1
 
 with psycopg.connect(
     host="localhost",
@@ -336,12 +334,16 @@ with psycopg.connect(
     password=os.environ["POSTGRES_PASSWORD"],
     dbname=os.environ["POSTGRES_DB"],
 ) as con:
-    save_sql(patients_to_df(data), con, "patient", "id")
-    n = save_sql(encounters_to_df(data), con,"encounters", "encounter_id")
-    print(f"Saved {n} encounters")
-    n=save_sql(conditions_to_df(data), con, "conditions", "id")
-    print(f"Saved {n} conditions")
-    n=save_sql(observations_to_df(data), con, "observation", "id")
-    print(f"Saved {n} observations")
-    n=save_sql(procedures_to_df(data), con, "procedures", "id")
-    print(f"Saved {n} procedures")
+    for data in datasets:
+        save_sql(patients_to_df(data), con, "patient", "id")
+        save_sql(encounters_to_df(data), con,"encounters", "encounter_id")
+        save_sql(conditions_to_df(data), con, "conditions", "id")
+        save_sql(observations_to_df(data), con, "observation", "id")
+        save_sql(procedures_to_df(data), con, "procedures", "id")
+        print((i/len(datasets))*100, "% done")
+        i += 1
+
+    con.execute("INSERT INTO users (username, password_hash, role, patient_id) VALUES"
+    "('clinician', crypt('demo123', gen_salt('bf', 12)), 'clinician', NULL),"
+    "('manager',   crypt('demo123', gen_salt('bf', 12)), 'data_manager', NULL),"
+    "('alice',     crypt('demo123', gen_salt('bf', 12)), 'patient', '3f8be6b0-15a6-43f4-87f3-1adb737fa598');")
